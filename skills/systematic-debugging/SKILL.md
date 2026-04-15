@@ -1,6 +1,7 @@
 ---
 name: systematic-debugging
 description: Use when encountering any bug, test failure, or unexpected behavior, before proposing fixes
+effort: max
 ---
 
 # Systematic Debugging
@@ -20,6 +21,18 @@ NO FIXES WITHOUT ROOT CAUSE INVESTIGATION FIRST
 ```
 
 If you haven't completed Phase 1, you cannot propose fixes.
+
+## Fast Path
+
+If error message + stack trace + a single grep reveals the root cause in under 2 minutes, skip the instrumentation phase and proceed directly to the fix. The full protocol applies when initial investigation doesn't yield an obvious RCA, when you've already tried one fix that failed, or when the system spans multiple components.
+
+Fast-path criteria (all must be true):
+- Error message names a specific file and line
+- Stack trace points to a single call site
+- One grep or read confirms the bad value's origin
+- You can state root cause in one sentence
+
+If any criterion fails, use the full four phases below.
 
 ## When to Use
 

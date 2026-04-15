@@ -1,41 +1,42 @@
 ---
 name: subagent-driven-development
-description: Use when executing implementation plans with independent tasks in the current session
+description: Use when executing implementation plans with independent tasks in the current session. Dispatches a fresh subagent per task and scales review ceremony to task risk.
+effort: max
 ---
 
 # Subagent-Driven Development
 
-Execute plan by dispatching fresh subagent per task, with two-stage review after each: spec compliance review first, then code quality review.
+Execute a plan by dispatching one fresh subagent per task. Scale review ceremony to the task's risk level — don't run four review passes on a one-line rename.
 
-**Why subagents:** You delegate tasks to specialized agents with isolated context. By precisely crafting their instructions and context, you ensure they stay focused and succeed at their task. They should never inherit your session's context or history — you construct exactly what they need. This also preserves your own context for coordination work.
-
-**Core principle:** Fresh subagent per task + two-stage review (spec then quality) = high quality, fast iteration
+**Core principle:** Fresh subagent per task + right-sized review = quality without ceremony tax. You (the controller) curate context, classify risk, and decide which review gates run.
 
 ## When to Use
 
 ```dot
 digraph when_to_use {
-    "Have implementation plan?" [shape=diamond];
-    "Tasks mostly independent?" [shape=diamond];
-    "Stay in this session?" [shape=diamond];
+    "Have plan?" [shape=diamond];
+    "Tasks independent?" [shape=diamond];
+    "Same session?" [shape=diamond];
     "subagent-driven-development" [shape=box];
     "executing-plans" [shape=box];
-    "Manual execution or brainstorm first" [shape=box];
+    "Manual / brainstorm first" [shape=box];
 
-    "Have implementation plan?" -> "Tasks mostly independent?" [label="yes"];
-    "Have implementation plan?" -> "Manual execution or brainstorm first" [label="no"];
-    "Tasks mostly independent?" -> "Stay in this session?" [label="yes"];
-    "Tasks mostly independent?" -> "Manual execution or brainstorm first" [label="no - tightly coupled"];
-    "Stay in this session?" -> "subagent-driven-development" [label="yes"];
-    "Stay in this session?" -> "executing-plans" [label="no - parallel session"];
+    "Have plan?" -> "Tasks independent?" [label="yes"];
+    "Have plan?" -> "Manual / brainstorm first" [label="no"];
+    "Tasks independent?" -> "Same session?" [label="yes"];
+    "Tasks independent?" -> "Manual / brainstorm first" [label="no"];
+    "Same session?" -> "subagent-driven-development" [label="yes"];
+    "Same session?" -> "executing-plans" [label="no"];
 }
 ```
 
-**vs. Executing Plans (parallel session):**
-- Same session (no context switch)
-- Fresh subagent per task (no context pollution)
-- Two-stage review after each task: spec compliance first, then code quality
-- Faster iteration (no human-in-loop between tasks)
+## Risk Levels
+
+Before dispatching each task, classify it. Default to **Medium** when ambiguous.
+
+- **Low** — 1-file mechanical change, straightforward implementation, test already exists or task is trivially verifiable. Examples: rename a variable, bump a version, move a constant, adjust a string literal.
+- **Medium** — new file, non-trivial logic, or crosses a module boundary. Most feature work lands here.
+- **High** — security, auth, data migration, API contract changes, RLS policy, user-facing UX, anything with blast radius beyond the file changed.
 
 ## The Process
 
@@ -43,235 +44,88 @@ digraph when_to_use {
 digraph process {
     rankdir=TB;
 
-    subgraph cluster_per_task {
-        label="Per Task";
-        "Dispatch implementer subagent (./implementer-prompt.md)" [shape=box];
-        "Implementer subagent asks questions?" [shape=diamond];
-        "Answer questions, provide context" [shape=box];
-        "Implementer subagent implements, tests, commits, self-reviews" [shape=box];
-        "Dispatch spec reviewer subagent (./spec-reviewer-prompt.md)" [shape=box];
-        "Spec reviewer subagent confirms code matches spec?" [shape=diamond];
-        "Implementer subagent fixes spec gaps" [shape=box];
-        "Dispatch code quality reviewer subagent (./code-quality-reviewer-prompt.md)" [shape=box];
-        "Code quality reviewer subagent approves?" [shape=diamond];
-        "Implementer subagent fixes quality issues" [shape=box];
-        "Mark task complete in TodoWrite" [shape=box];
-    }
+    "Extract tasks, TodoWrite" [shape=box];
+    "Classify risk: Low / Medium / High" [shape=diamond];
+    "Dispatch implementer (implementer-prompt.md)" [shape=box];
+    "Handle status (DONE / DONE_WITH_CONCERNS / NEEDS_CONTEXT / BLOCKED)" [shape=box];
 
-    "Read plan, extract all tasks with full text, note context, create TodoWrite" [shape=box];
-    "More tasks remain?" [shape=diamond];
-    "Dispatch final code reviewer subagent for entire implementation" [shape=box];
-    "Use superpowers:finishing-a-development-branch" [shape=box style=filled fillcolor=lightgreen];
+    "Low: execute -> verify -> commit" [shape=box fillcolor=lightyellow style=filled];
+    "Medium: spec review (spec-reviewer-prompt.md)" [shape=box fillcolor=lightblue style=filled];
+    "High: spec review + code quality review (code-quality-reviewer-prompt.md)" [shape=box fillcolor=lightpink style=filled];
 
-    "Read plan, extract all tasks with full text, note context, create TodoWrite" -> "Dispatch implementer subagent (./implementer-prompt.md)";
-    "Dispatch implementer subagent (./implementer-prompt.md)" -> "Implementer subagent asks questions?";
-    "Implementer subagent asks questions?" -> "Answer questions, provide context" [label="yes"];
-    "Answer questions, provide context" -> "Dispatch implementer subagent (./implementer-prompt.md)";
-    "Implementer subagent asks questions?" -> "Implementer subagent implements, tests, commits, self-reviews" [label="no"];
-    "Implementer subagent implements, tests, commits, self-reviews" -> "Dispatch spec reviewer subagent (./spec-reviewer-prompt.md)";
-    "Dispatch spec reviewer subagent (./spec-reviewer-prompt.md)" -> "Spec reviewer subagent confirms code matches spec?";
-    "Spec reviewer subagent confirms code matches spec?" -> "Implementer subagent fixes spec gaps" [label="no"];
-    "Implementer subagent fixes spec gaps" -> "Dispatch spec reviewer subagent (./spec-reviewer-prompt.md)" [label="re-review"];
-    "Spec reviewer subagent confirms code matches spec?" -> "Dispatch code quality reviewer subagent (./code-quality-reviewer-prompt.md)" [label="yes"];
-    "Dispatch code quality reviewer subagent (./code-quality-reviewer-prompt.md)" -> "Code quality reviewer subagent approves?";
-    "Code quality reviewer subagent approves?" -> "Implementer subagent fixes quality issues" [label="no"];
-    "Implementer subagent fixes quality issues" -> "Dispatch code quality reviewer subagent (./code-quality-reviewer-prompt.md)" [label="re-review"];
-    "Code quality reviewer subagent approves?" -> "Mark task complete in TodoWrite" [label="yes"];
-    "Mark task complete in TodoWrite" -> "More tasks remain?";
-    "More tasks remain?" -> "Dispatch implementer subagent (./implementer-prompt.md)" [label="yes"];
-    "More tasks remain?" -> "Dispatch final code reviewer subagent for entire implementation" [label="no"];
-    "Dispatch final code reviewer subagent for entire implementation" -> "Use superpowers:finishing-a-development-branch";
+    "Reviewer flagged issues?" [shape=diamond];
+    "Implementer fixes, reviewer re-checks" [shape=box];
+    "Mark task complete" [shape=box];
+    "More tasks?" [shape=diamond];
+    "finishing-a-development-branch" [shape=box fillcolor=lightgreen style=filled];
+
+    "Extract tasks, TodoWrite" -> "Classify risk: Low / Medium / High";
+    "Classify risk: Low / Medium / High" -> "Dispatch implementer (implementer-prompt.md)";
+    "Dispatch implementer (implementer-prompt.md)" -> "Handle status (DONE / DONE_WITH_CONCERNS / NEEDS_CONTEXT / BLOCKED)";
+    "Handle status (DONE / DONE_WITH_CONCERNS / NEEDS_CONTEXT / BLOCKED)" -> "Low: execute -> verify -> commit" [label="Low"];
+    "Handle status (DONE / DONE_WITH_CONCERNS / NEEDS_CONTEXT / BLOCKED)" -> "Medium: spec review (spec-reviewer-prompt.md)" [label="Medium"];
+    "Handle status (DONE / DONE_WITH_CONCERNS / NEEDS_CONTEXT / BLOCKED)" -> "High: spec review + code quality review (code-quality-reviewer-prompt.md)" [label="High"];
+    "Low: execute -> verify -> commit" -> "Mark task complete";
+    "Medium: spec review (spec-reviewer-prompt.md)" -> "Reviewer flagged issues?";
+    "High: spec review + code quality review (code-quality-reviewer-prompt.md)" -> "Reviewer flagged issues?";
+    "Reviewer flagged issues?" -> "Implementer fixes, reviewer re-checks" [label="yes"];
+    "Implementer fixes, reviewer re-checks" -> "Reviewer flagged issues?";
+    "Reviewer flagged issues?" -> "Mark task complete" [label="no"];
+    "Mark task complete" -> "More tasks?";
+    "More tasks?" -> "Classify risk: Low / Medium / High" [label="yes"];
+    "More tasks?" -> "finishing-a-development-branch" [label="no"];
 }
 ```
 
+There is no "final reviewer across entire implementation" pass. The controller's per-task judgment plus the user's merge review is the final gate.
+
+## Which Prompts Load When
+
+- **Every task:** `./implementer-prompt.md` — dispatches the implementer.
+- **Medium and High tasks:** `./spec-reviewer-prompt.md` — verifies the code matches the spec (nothing missing, nothing extra).
+- **High tasks only:** `./code-quality-reviewer-prompt.md` — verifies the code is well-built (clean, tested, maintainable). Only dispatch after spec review passes.
+- **Low tasks:** no reviewer prompts. Verify the change compiles / tests pass / does what was asked, commit, move on.
+
 ## Model Selection
 
-Use the least powerful model that can handle each role to conserve cost and increase speed.
+Use the least capable model that can handle the role.
 
-**Mechanical implementation tasks** (isolated functions, clear specs, 1-2 files): use a fast, cheap model. Most implementation tasks are mechanical when the plan is well-specified.
-
-**Integration and judgment tasks** (multi-file coordination, pattern matching, debugging): use a standard model.
-
-**Architecture, design, and review tasks**: use the most capable available model.
-
-**Task complexity signals:**
-- Touches 1-2 files with a complete spec → cheap model
-- Touches multiple files with integration concerns → standard model
-- Requires design judgment or broad codebase understanding → most capable model
+- 1-2 files, complete spec → fast, cheap model.
+- Multiple files, integration concerns → standard model.
+- Architecture, design, broad codebase reasoning, High-risk review → most capable model.
 
 ## Handling Implementer Status
 
-Implementer subagents report one of four statuses. Handle each appropriately:
+- **DONE** — proceed per risk level (commit for Low, spec review for Medium/High).
+- **DONE_WITH_CONCERNS** — read the concerns. If they affect correctness or scope, address before proceeding. If they're observations, note and proceed.
+- **NEEDS_CONTEXT** — provide the missing context and re-dispatch. Never let a subagent sit blocked on an unanswered question.
+- **BLOCKED** — assess: missing context (re-dispatch with more), reasoning gap (re-dispatch with stronger model), too large (decompose), plan wrong (escalate to user). Never force the same model to retry with no change.
 
-**DONE:** Proceed to spec compliance review.
+## Scope of "Never Accept Close Enough"
 
-**DONE_WITH_CONCERNS:** The implementer completed the work but flagged doubts. Read the concerns before proceeding. If the concerns are about correctness or scope, address them before review. If they're observations (e.g., "this file is getting large"), note them and proceed to review.
+When a review pass ran and flagged an issue, the implementer fixes it and the reviewer re-checks. Do not paper over flagged issues, do not move to the next task with open findings from a gate that ran.
 
-**NEEDS_CONTEXT:** The implementer needs information that wasn't provided. Provide the missing context and re-dispatch.
-
-**BLOCKED:** The implementer cannot complete the task. Assess the blocker:
-1. If it's a context problem, provide more context and re-dispatch with the same model
-2. If the task requires more reasoning, re-dispatch with a more capable model
-3. If the task is too large, break it into smaller pieces
-4. If the plan itself is wrong, escalate to the human
-
-**Never** ignore an escalation or force the same model to retry without changes. If the implementer said it's stuck, something needs to change.
-
-## Prompt Templates
-
-- `./implementer-prompt.md` - Dispatch implementer subagent
-- `./spec-reviewer-prompt.md` - Dispatch spec compliance reviewer subagent
-- `./code-quality-reviewer-prompt.md` - Dispatch code quality reviewer subagent
-
-## Example Workflow
-
-```
-You: I'm using Subagent-Driven Development to execute this plan.
-
-[Read plan file once: docs/superpowers/plans/feature-plan.md]
-[Extract all 5 tasks with full text and context]
-[Create TodoWrite with all tasks]
-
-Task 1: Hook installation script
-
-[Get Task 1 text and context (already extracted)]
-[Dispatch implementation subagent with full task text + context]
-
-Implementer: "Before I begin - should the hook be installed at user or system level?"
-
-You: "User level (~/.config/superpowers/hooks/)"
-
-Implementer: "Got it. Implementing now..."
-[Later] Implementer:
-  - Implemented install-hook command
-  - Added tests, 5/5 passing
-  - Self-review: Found I missed --force flag, added it
-  - Committed
-
-[Dispatch spec compliance reviewer]
-Spec reviewer: ✅ Spec compliant - all requirements met, nothing extra
-
-[Get git SHAs, dispatch code quality reviewer]
-Code reviewer: Strengths: Good test coverage, clean. Issues: None. Approved.
-
-[Mark Task 1 complete]
-
-Task 2: Recovery modes
-
-[Get Task 2 text and context (already extracted)]
-[Dispatch implementation subagent with full task text + context]
-
-Implementer: [No questions, proceeds]
-Implementer:
-  - Added verify/repair modes
-  - 8/8 tests passing
-  - Self-review: All good
-  - Committed
-
-[Dispatch spec compliance reviewer]
-Spec reviewer: ❌ Issues:
-  - Missing: Progress reporting (spec says "report every 100 items")
-  - Extra: Added --json flag (not requested)
-
-[Implementer fixes issues]
-Implementer: Removed --json flag, added progress reporting
-
-[Spec reviewer reviews again]
-Spec reviewer: ✅ Spec compliant now
-
-[Dispatch code quality reviewer]
-Code reviewer: Strengths: Solid. Issues (Important): Magic number (100)
-
-[Implementer fixes]
-Implementer: Extracted PROGRESS_INTERVAL constant
-
-[Code reviewer reviews again]
-Code reviewer: ✅ Approved
-
-[Mark Task 2 complete]
-
-...
-
-[After all tasks]
-[Dispatch final code-reviewer]
-Final reviewer: All requirements met, ready to merge
-
-Done!
-```
-
-## Advantages
-
-**vs. Manual execution:**
-- Subagents follow TDD naturally
-- Fresh context per task (no confusion)
-- Parallel-safe (subagents don't interfere)
-- Subagent can ask questions (before AND during work)
-
-**vs. Executing Plans:**
-- Same session (no handoff)
-- Continuous progress (no waiting)
-- Review checkpoints automatic
-
-**Efficiency gains:**
-- No file reading overhead (controller provides full text)
-- Controller curates exactly what context is needed
-- Subagent gets complete information upfront
-- Questions surfaced before work begins (not after)
-
-**Quality gates:**
-- Self-review catches issues before handoff
-- Two-stage review: spec compliance, then code quality
-- Review loops ensure fixes actually work
-- Spec compliance prevents over/under-building
-- Code quality ensures implementation is well-built
-
-**Cost:**
-- More subagent invocations (implementer + 2 reviewers per task)
-- Controller does more prep work (extracting all tasks upfront)
-- Review loops add iterations
-- But catches issues early (cheaper than debugging later)
+This is not a blanket mandate to find problems where reviews didn't run. Low-risk tasks ship when they work. Don't invent ceremony.
 
 ## Red Flags
 
-**Never:**
-- Start implementation on main/master branch without explicit user consent
-- Skip reviews (spec compliance OR code quality)
-- Proceed with unfixed issues
-- Dispatch multiple implementation subagents in parallel (conflicts)
-- Make subagent read plan file (provide full text instead)
-- Skip scene-setting context (subagent needs to understand where task fits)
-- Ignore subagent questions (answer before letting them proceed)
-- Accept "close enough" on spec compliance (spec reviewer found issues = not done)
-- Skip review loops (reviewer found issues = implementer fixes = review again)
-- Let implementer self-review replace actual review (both are needed)
-- **Start code quality review before spec compliance is ✅** (wrong order)
-- Move to next task while either review has open issues
+Never:
+- Start implementation on main/master without explicit user consent.
+- Run multiple implementer subagents in parallel on overlapping files.
+- Make a subagent read the plan file — paste the full task text into the prompt.
+- Skip scene-setting context (where the task fits, dependencies, architectural shape).
+- Ignore subagent questions. Answer before they proceed.
+- Advance past an open finding from a review gate that ran.
+- Run code quality review before spec review on a High task (wrong order).
+- Let implementer self-review replace an actual review gate on Medium/High tasks.
 
-**If subagent asks questions:**
-- Answer clearly and completely
-- Provide additional context if needed
-- Don't rush them into implementation
-
-**If reviewer finds issues:**
-- Implementer (same subagent) fixes them
-- Reviewer reviews again
-- Repeat until approved
-- Don't skip the re-review
-
-**If subagent fails task:**
-- Dispatch fix subagent with specific instructions
-- Don't try to fix manually (context pollution)
+When uncertain whether to escalate a task's risk level, see `./rationalizations.md` for common traps.
 
 ## Integration
 
-**Required workflow skills:**
-- **superpowers:using-git-worktrees** - REQUIRED: Set up isolated workspace before starting
-- **superpowers:writing-plans** - Creates the plan this skill executes
-- **superpowers:requesting-code-review** - Code review template for reviewer subagents
-- **superpowers:finishing-a-development-branch** - Complete development after all tasks
-
-**Subagents should use:**
-- **superpowers:test-driven-development** - Subagents follow TDD for each task
-
-**Alternative workflow:**
-- **superpowers:executing-plans** - Use for parallel session instead of same-session execution
+- **superpowers:using-git-worktrees** — set up isolated workspace before starting.
+- **superpowers:brainstorming** — creates the plan this skill executes.
+- **superpowers:requesting-code-review** — template the quality reviewer uses.
+- **superpowers:finishing-a-development-branch** — after all tasks complete.
+- **superpowers:test-driven-development** — subagents follow TDD per task.
+- **superpowers:executing-plans** — alternative for parallel-session execution.
